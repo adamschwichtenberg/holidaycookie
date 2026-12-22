@@ -479,6 +479,7 @@ export class World {
     this.compact = w < 820;
     this.repaint();
     this.ratio = this.maxRatio(w, h);
+    this.wantRatio = 0;
     this.renderer.setPixelRatio(this.ratio);
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -501,13 +502,19 @@ export class World {
       slow = v[24],
       beat = clamp(this.beat || 16.7, 7, 17);
     s.length = 0;
-    const now = performance.now();
-    if (busyMs < med * 0.65 && slow > beat * 1.45 && this.ratio > this.floor) {
+    // One slow second can be anything; two in a row is this machine. Stepping back up is allowed once,
+    // so the picture settles instead of hunting up and down.
+    const now = performance.now(),
+      behind = busyMs < med * 0.65 && slow > beat * 1.45;
+    this.behind = behind ? (this.behind || 0) + 1 : 0;
+    if (this.behind >= 2 && this.ratio > this.floor) {
       this.ceiling = this.ratio * 0.97;
-      this.setRatio(this.ratio * (slow > beat * 2.2 ? 0.75 : 0.87));
+      this.wantRatio = this.ratio * (slow > beat * 2.2 ? 0.75 : 0.87);
       this.lastAdapt = now;
-    } else if (slow < beat * 1.15 && this.ratio < Math.min(this.ceiling || 9, this.maxRatio()) - 0.04 && now - this.lastAdapt > 12000) {
-      this.setRatio(this.ratio * 1.1);
+      this.behind = 0;
+    } else if (!this.raised && slow < beat * 1.15 && this.ratio < Math.min(this.ceiling || 9, this.maxRatio()) - 0.04 && now - this.lastAdapt > 12000) {
+      this.raised = true;
+      this.wantRatio = Math.min(this.ratio * 1.1, this.ceiling || 9);
       this.lastAdapt = now;
     }
   }
@@ -681,6 +688,12 @@ export class World {
   render(dt, t, at, pose) {
     const r = this.renderer,
       cam = this.camera;
+    // Resizing a canvas wipes it, so a new sharpness only ever takes effect here, right before drawing.
+    // Done after a frame, the browser would show the wiped canvas: a black flash.
+    if (this.wantRatio) {
+      this.setRatio(this.wantRatio);
+      this.wantRatio = 0;
+    }
     this.applyCamera(dt);
     field.uTime.value = t;
     field.uLift.value = THREE.MathUtils.smoothstep(this.cam.tilt, 0.27, 0.6);
